@@ -633,11 +633,15 @@ public class PlayerActivity extends Activity {
                 scrubbingStart = player.getCurrentPosition();
                 player.setSeekParameters(SeekParameters.CLOSEST_SYNC);
                 reportScrubbing(position);
+                // Show Trakt submission overlay while the viewer seeks back/forward.
+                showTraktSeekingOverlay(position);
             }
 
             @Override
             public void onScrubMove(TimeBar timeBar, long position) {
                 reportScrubbing(position);
+                // Keep the overlay visible while scrubbing so it tracks the move.
+                showTraktSeekingOverlay(position);
             }
 
             @Override
@@ -650,6 +654,11 @@ public class PlayerActivity extends Activity {
                     if (player != null) {
                         player.setPlayWhenReady(true);
                     }
+                }
+                // When playback stays paused after seeking, keep the status card visible.
+                if (traktScrobbler != null && player != null && !player.isPlaying()) {
+                    float progress = calculateTraktProgress();
+                    traktScrobbler.showNowPlaying("Paused", progress, true);
                 }
             }
         });
@@ -2613,6 +2622,14 @@ public class PlayerActivity extends Activity {
         }
     }
 
+    private void showTraktSeekingOverlay(long positionMs) {
+        if (traktScrobbler == null) return;
+        long duration = (player != null) ? player.getDuration() : 0;
+        float progress = (duration > 0) ? (positionMs * 100f / duration) : 0.1f;
+        progress = Math.max(0.1f, Math.min(100f, progress));
+        traktScrobbler.showNowPlaying("Seeking", progress, false);
+    }
+
     void updateSubtitleStyle(final Context context) {
         final CaptioningManager captioningManager = (CaptioningManager) getSystemService(Context.CAPTIONING_SERVICE);
         final SubtitleView subtitleView = playerView.getSubtitleView();
@@ -3779,6 +3796,7 @@ public class PlayerActivity extends Activity {
                 if (player != null) {
                     long seekMs = mPrefs.seekDuration;
                     player.seekTo(Math.max(0, player.getCurrentPosition() - seekMs));
+                    showTraktSeekingOverlay(player.getCurrentPosition() - seekMs);
                 }
             });
         }
@@ -3790,6 +3808,7 @@ public class PlayerActivity extends Activity {
                 if (player != null) {
                     long seekMs = mPrefs.seekDuration;
                     player.seekTo(Math.min(player.getDuration(), player.getCurrentPosition() + seekMs));
+                    showTraktSeekingOverlay(player.getCurrentPosition() + seekMs);
                 }
             });
         }

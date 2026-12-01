@@ -17,7 +17,7 @@ import com.brouken.player.R
 /** Non-focusable, in-player Trakt status notification suitable for Android TV. */
 class TraktSubmissionOverlay(private val activity: Activity) {
     companion object {
-        private const val DISPLAY_DURATION_MS = 4_000L
+        private const val DISPLAY_DURATION_MS = 7_000L
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -32,7 +32,8 @@ class TraktSubmissionOverlay(private val activity: Activity) {
         episode: Int?,
         progress: Float,
         status: String,
-        posterUrl: String?
+        posterUrl: String?,
+        paused: Boolean = false
     ) {
         if (activity.isFinishing || activity.isDestroyed) return
 
@@ -69,15 +70,17 @@ class TraktSubmissionOverlay(private val activity: Activity) {
         val params = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP or Gravity.END
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL
         ).apply {
             setMargins(margin, margin, margin, margin)
         }
         content.addView(root, params)
         overlay = root
 
-        dismissRunnable = Runnable { if (displayToken == token) dismiss() }.also {
-            handler.postDelayed(it, DISPLAY_DURATION_MS)
+        if (!paused) {
+            dismissRunnable = Runnable { if (displayToken == token) dismiss() }.also {
+                handler.postDelayed(it, DISPLAY_DURATION_MS)
+            }
         }
     }
 

@@ -26,6 +26,7 @@ class TraktScrobbleManager(
     companion object {
         private const val TAG = "TraktScrobble"
         private const val PROGRESS_UPDATE_INTERVAL_MS = 15 * 60 * 1000L  // 15 minutes
+        private const val TRANSIENT_OVERLAY_REFRESH_MS = 300L  // Throttle frequent scrub updates
 
         internal fun resolveImdbId(current: String?, incoming: String?, explicit: Boolean): String? {
             return if (explicit) current else incoming ?: current
@@ -52,6 +53,7 @@ class TraktScrobbleManager(
     private var lastAction: String? = null
     /** Guard so repeated progress updates cannot enqueue duplicate overlays. */
     private var lastOverlayKey: String? = null
+    private var lastOverlayTimeMs = 0L
     private var lastKnownProgress: Float = 0.1f
 
     // Progress timer
@@ -138,7 +140,7 @@ class TraktScrobbleManager(
                 if (response != null) {
                     lastAction = response.action
                     DebugLogger.log(TAG, "  ★ Re-scrobble response: ${response.action}")
-                    postOverlay(getStatusLabel(response.action, lastKnownProgress))
+                    postOverlay(getStatusLabel(response.action, lastKnownProgress), lastKnownProgress)
                 } else {
                     DebugLogger.log(TAG, "  ✗ Re-scrobble failed - null response")
                 }
@@ -178,7 +180,7 @@ class TraktScrobbleManager(
             if (response != null) {
                 lastAction = response.action
                 DebugLogger.log(TAG, "Scrobble start response: ${response.action}")
-                postOverlay(getStatusLabel(response.action, progress))
+                postOverlay(getStatusLabel(response.action, progress), progress)
             } else {
                 DebugLogger.log(TAG, "Scrobble start failed - null response")
             }
@@ -218,7 +220,8 @@ class TraktScrobbleManager(
             if (response != null) {
                 lastAction = response.action
                 DebugLogger.log(TAG, "Pause response: ${response.action}")
-                postOverlay(getStatusLabel(response.action, progress))
+                // Keep the overlay on screen for the whole pause, not just 7 seconds.
+                postOverlay(getStatusLabel(response.action, progress), progress, paused = true)
             } else {
                  DebugLogger.log(TAG, "Pause failed - null response")
             }
@@ -264,7 +267,7 @@ class TraktScrobbleManager(
             if (response != null) {
                 lastAction = response.action
                 DebugLogger.log(TAG, "Stop response: ${response.action}")
-                postOverlay(getStatusLabel(response.action, progress))
+                postOverlay(getStatusLabel(response.action, progress), progress)
 
                 // If marked as watched (scrobbled), also add to history
                 // If paused, sync playback progress
@@ -337,14 +340,19 @@ class TraktScrobbleManager(
      * IMDb ID and status so repeated progress updates or re-resolved IDs do not
      * stack duplicate notifications.
      */
-    private fun postOverlay(status: String) {
-        if (!showToasts) return
-
-        val key = "${currentImdbId ?: ""}|$status"
-        if (lastOverlayKey == key) return
+    private fun postOverlay(status: String, progress: Float, paused: Boolean = false) {
+        val key = "${currentImdbId ?: ""}|$status|$paused"
+        val now = System.currentTimeMillis()
+        if (paused) {
+            // Persistent while paused; repeated pauses must not rebuild the view.
+            if (lastOverlayKey == key) return
+        } else {
+            // Transient overlays refresh at most every few milliseconds of scrubbing.
+            if (now - lastOverlayTimeMs < TRANSIENT_OVERLAY_REFRESH_MS) return
+            lastOverlayTimeMs = now
+        }
         lastOverlayKey = key
 
-        val progressSnapshot = lastKnownProgress
         val titleSnapshot = currentTitle.ifBlank { "Unknown" }
         mainHandler.post {
             val target = overlay
@@ -354,14 +362,24 @@ class TraktScrobbleManager(
                     year = currentYear,
                     season = if (currentMediaType == TraktMediaType.EPISODE) currentSeason else null,
                     episode = if (currentMediaType == TraktMediaType.EPISODE) currentEpisode else null,
-                    progress = progressSnapshot,
+                    progress = progress,
                     status = status,
-                    posterUrl = currentPosterUrl
+                    posterUrl = currentPosterUrl,
+                    paused = paused
                 )
             } else if (showToasts) {
                 Toast.makeText(context, "✓ $status", Toast.LENGTH_SHORT).show()
             }
         }
+    }
+
+    /**
+     * Show the in-player overlay for the current media without a new Trakt submission.
+     * Used for transient states such as scrubbing ("Seeking") or informational playback cards.
+     */
+    fun showNowPlaying(status: String, progress: Float, paused: Boolean = false) {
+        lastKnownProgress = progress
+        postOverlay(status, progress, paused)
     }
 
     private fun getStatusLabel(action: String?, progress: Float): String {
