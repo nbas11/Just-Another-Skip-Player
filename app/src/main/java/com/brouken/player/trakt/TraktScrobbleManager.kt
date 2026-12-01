@@ -3,22 +3,25 @@ package com.brouken.player.trakt
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
 import android.widget.Toast
+import com.brouken.player.tmdb.CinemetaClient
 import com.brouken.player.utils.DebugLogger
 import kotlinx.coroutines.*
 
 /**
  * Trakt Scrobble Manager
- * 
- * Manages the scrobbling state machine and displays toast notifications.
- * Tracks playback state and sends appropriate scrobble events to Trakt.
+ *
+ * Manages the scrobbling state machine and displays an in-player submission
+ * status overlay after Trakt confirms each request. Periodic progress updates
+ * stay silent to avoid distracting the viewer.
  */
 class TraktScrobbleManager(
     private val context: Context,
     private val accessToken: String,
     private val clientId: String,
-    private val showToasts: Boolean = true  // Toggle for toast notifications
+    private val overlay: TraktSubmissionOverlay? = null,
+    private val cinemetaBaseUrl: String? = null,
+    private val showToasts: Boolean = true
 ) {
     companion object {
         private const val TAG = "TraktScrobble"
@@ -39,15 +42,18 @@ class TraktScrobbleManager(
     private var currentEpisode: Int? = null
     private var currentMediaType: TraktMediaType = TraktMediaType.MOVIE
     private var currentTitle: String = ""
+    private var currentYear: Int? = null
+    private var currentPosterUrl: String? = null
     /** Flag true if an explicit IMDb ID was provided from an intent (e.g., tt1760454). Prevent async overwrite. */
     private var explicitImdbIdProvided: Boolean = false
-    
+
     // State tracking
     private var isTracking = false
     private var lastAction: String? = null
-    /** Only show "Tracking" toast once per media session (not on every resume) */
-    private var hasShownTrackingToast = false
-    
+    /** Guard so repeated progress updates cannot enqueue duplicate overlays. */
+    private var lastOverlayKey: String? = null
+    private var lastKnownProgress: Float = 0.1f
+
     // Progress timer
     private var progressRunnable: Runnable? = null
 
@@ -64,7 +70,8 @@ class TraktScrobbleManager(
         title: String,
         season: Int? = null,
         episode: Int? = null,
-        explicitImdbId: Boolean = false
+        explicitImdbId: Boolean = false,
+        year: Int? = null
     ) {
         explicitImdbIdProvided = explicitImdbId
         currentImdbId = imdbId
@@ -72,12 +79,16 @@ class TraktScrobbleManager(
         currentTitle = title
         currentSeason = season
         currentEpisode = episode
+        currentYear = year
+        currentPosterUrl = null
         currentMediaType = if (season != null && episode != null) {
             TraktMediaType.EPISODE
         } else {
             TraktMediaType.MOVIE
         }
+        lastOverlayKey = null
         DebugLogger.log(TAG, "Media set: $title (IMDB: $imdbId, TMDB: $tmdbId, S${season ?: "?"}E${episode ?: "?"}, explicit=$explicitImdbId)")
+        fetchDisplayMetadata(imdbId)
     }
 
     /**
@@ -100,32 +111,34 @@ class TraktScrobbleManager(
         DebugLogger.log(TAG, "║  IMDB ID UPDATED (from Cinemeta)                                 ║")
         DebugLogger.log(TAG, "╚══════════════════════════════════════════════════════════════════╝")
         DebugLogger.log(TAG, "  Old IMDB: $currentImdbId → New IMDB: $imdbId")
-        
+
+        val idChanged = resolvedImdbId != currentImdbId
         currentImdbId = resolvedImdbId
         if (title != null && title.isNotBlank()) {
             currentTitle = title
             DebugLogger.log(TAG, "  Title updated: $currentTitle")
         }
-        
+        if (idChanged) {
+            currentPosterUrl = null
+            lastOverlayKey = null
+            fetchDisplayMetadata(resolvedImdbId)
+        }
+
         DebugLogger.log(TAG, "  isTracking: $isTracking, canScrobble: ${canScrobble()}")
-        
-        // KEY FIX: If we're already tracking and NOW have valid IDs, 
+
+        // KEY FIX: If we're already tracking and NOW have valid IDs,
         // immediately send scrobble start to Trakt!
         if (isTracking && canScrobble()) {
             DebugLogger.log(TAG, "  ★ Re-sending scrobble START with new IMDB ID...")
             scope.launch {
                 val response = TraktClient.scrobbleStart(
                     accessToken, clientId, currentMediaType,
-                    currentImdbId, currentTmdbId, currentSeason, currentEpisode, 0.1f
+                    currentImdbId, currentTmdbId, currentSeason, currentEpisode, lastKnownProgress
                 )
                 if (response != null) {
                     lastAction = response.action
                     DebugLogger.log(TAG, "  ★ Re-scrobble response: ${response.action}")
-                    if (showToasts) {
-                        mainHandler.post {
-                            Toast.makeText(context, "✓ Now tracking on Trakt", Toast.LENGTH_SHORT).show()
-                        }
-                    }
+                    postOverlay(getStatusLabel(response.action, lastKnownProgress))
                 } else {
                     DebugLogger.log(TAG, "  ✗ Re-scrobble failed - null response")
                 }
@@ -144,74 +157,72 @@ class TraktScrobbleManager(
         DebugLogger.log(TAG, "  currentTitle: $currentTitle")
         DebugLogger.log(TAG, "  accessToken: ${if (accessToken.isNotBlank()) "SET" else "EMPTY"}")
         DebugLogger.log(TAG, "  clientId: ${if (clientId.isNotBlank()) "SET" else "EMPTY"}")
-        
+
+        val wasTracking = isTracking
         isTracking = true
-        
-        // Only show tracking toast once per media session (not on every resume)
-        if (!hasShownTrackingToast) {
-            showToast("📺 Tracking: $currentTitle")
-            hasShownTrackingToast = true
-        }
-        
+        if (!wasTracking) lastOverlayKey = null
+        lastKnownProgress = progress
+
         // Only make API call if we have valid IDs
         if (!canScrobble()) {
             DebugLogger.log(TAG, "Skipping API call - no valid media IDs")
             return
         }
-        
+
         scope.launch {
             val response = TraktClient.scrobbleStart(
                 accessToken, clientId, currentMediaType,
                 currentImdbId, currentTmdbId, currentSeason, currentEpisode, progress
             )
-            
+
             if (response != null) {
                 lastAction = response.action
                 DebugLogger.log(TAG, "Scrobble start response: ${response.action}")
+                postOverlay(getStatusLabel(response.action, progress))
             } else {
                 DebugLogger.log(TAG, "Scrobble start failed - null response")
             }
         }
-        
+
         // Start progress update timer (every 15 min)
-        startProgressTimer(progress)
+        startProgressTimer()
     }
 
     /**
      * Called when playback is paused
      */
-    /**
-     * Called when playback is paused
-     */
     fun onPlaybackPaused(progress: Float) {
         DebugLogger.log(TAG, "onPlaybackPaused called, progress: $progress%, isTracking: $isTracking")
-        
+
         if (!isTracking) {
              DebugLogger.log(TAG, "Skipping pause - not currently tracking")
              return
         }
 
+        lastKnownProgress = progress
+
         if (!canScrobble()) {
              DebugLogger.log(TAG, "Skipping pause API call - cannot scrobble")
              return
         }
-        
+
         DebugLogger.log(TAG, "Sending pause to Trakt...")
         stopProgressTimer()
-        
+
         scope.launch {
             val response = TraktClient.scrobblePause(
                 accessToken, clientId, currentMediaType,
                 currentImdbId, currentTmdbId, currentSeason, currentEpisode, progress
             )
-            
+
             if (response != null) {
                 lastAction = response.action
                 DebugLogger.log(TAG, "Pause response: ${response.action}")
+                postOverlay(getStatusLabel(response.action, progress))
             } else {
                  DebugLogger.log(TAG, "Pause failed - null response")
             }
-            
+
             // Also sync to Trakt's playback progress (Continue Watching)
             TraktClient.syncPlaybackProgress(
                 accessToken, clientId, currentMediaType,
@@ -222,19 +233,13 @@ class TraktScrobbleManager(
 
     /**
      * Called when playback stops (user exits or video ends)
-     * 
-     * If progress > 80%: Marked as WATCHED
-     * If progress 1-79%: Saved as paused
-     */
-    /**
-     * Called when playback stops (user exits or video ends)
-     * 
+     *
      * If progress > 80%: Marked as WATCHED
      * If progress 1-79%: Saved as paused
      */
     fun onPlaybackStopped(progress: Float) {
         DebugLogger.log(TAG, "onPlaybackStopped called, progress: $progress%, isTracking: $isTracking")
-        
+
         if (!isTracking) {
              DebugLogger.log(TAG, "Skipping stop - not currently tracking")
              return
@@ -242,35 +247,25 @@ class TraktScrobbleManager(
 
         stopProgressTimer()
         isTracking = false
-        // Reset tracking toast flag for next media
-        hasShownTrackingToast = false
+        lastKnownProgress = progress
 
         if (!canScrobble()) {
              DebugLogger.log(TAG, "Skipping stop API call - cannot scrobble")
              return
         }
-        
+
         DebugLogger.log(TAG, "Sending stop to Trakt...")
         scope.launch {
             val response = TraktClient.scrobbleStop(
                 accessToken, clientId, currentMediaType,
                 currentImdbId, currentTmdbId, currentSeason, currentEpisode, progress
             )
-            
+
             if (response != null) {
                 lastAction = response.action
                 DebugLogger.log(TAG, "Stop response: ${response.action}")
-                
-                // Show specific toast based on action
-                if (showToasts) {
-                    mainHandler.post {
-                        when (response.action) {
-                            "scrobble" -> Toast.makeText(context, "✓ Scrobbled to Trakt", Toast.LENGTH_SHORT).show()
-                            else -> DebugLogger.log(TAG, "Stop action: ${response.action}")
-                        }
-                    }
-                }
-                
+                postOverlay(getStatusLabel(response.action, progress))
+
                 // If marked as watched (scrobbled), also add to history
                 // If paused, sync playback progress
                 if (response.action == "scrobble" || progress >= 80f) {
@@ -297,15 +292,17 @@ class TraktScrobbleManager(
 
     /**
      * Called periodically to update progress (every 15 min)
-     * Sends a silent scrobble/start to update Trakt's "Now Watching"
+     * Sends a silent scrobble/start to update Trakt's "Now Watching".
+     * Deliberately does not display an overlay.
      */
     fun onProgressUpdate(progress: Float) {
         if (!canScrobble() || !isTracking) return
-        
+
         DebugLogger.log(TAG, "Progress update: $progress%")
-        
+        lastKnownProgress = progress
+
         scope.launch {
-            // Silent update - no toast
+            // Silent update - no notification
             TraktClient.scrobbleStart(
                 accessToken, clientId, currentMediaType,
                 currentImdbId, currentTmdbId, currentSeason, currentEpisode, progress
@@ -313,9 +310,73 @@ class TraktScrobbleManager(
         }
     }
 
-    private fun startProgressTimer(initialProgress: Float) {
+    private fun fetchDisplayMetadata(imdbId: String?) {
+        if (imdbId.isNullOrBlank() || cinemetaBaseUrl.isNullOrBlank()) return
+        val type = if (currentMediaType == TraktMediaType.EPISODE) "series" else "movie"
+        scope.launch {
+            val metadata = try {
+                CinemetaClient().getDisplayMetadata(cinemetaBaseUrl, type, imdbId)
+            } catch (e: Exception) {
+                null
+            } ?: return@launch
+
+            mainHandler.post {
+                // Ignore metadata from a previous video if media changed while the request ran.
+                if (currentImdbId != imdbId) return@post
+                metadata.posterUrl?.let { if (it.isNotBlank()) currentPosterUrl = it }
+                if (currentYear == null) metadata.year?.let { currentYear = it }
+                metadata.title?.let { title ->
+                    if (title.isNotBlank()) currentTitle = title
+                }
+            }
+        }
+    }
+
+    /**
+     * Queue a status overlay for a confirmed Trakt response. The key includes the
+     * IMDb ID and status so repeated progress updates or re-resolved IDs do not
+     * stack duplicate notifications.
+     */
+    private fun postOverlay(status: String) {
+        if (!showToasts) return
+
+        val key = "${currentImdbId ?: ""}|$status"
+        if (lastOverlayKey == key) return
+        lastOverlayKey = key
+
+        val progressSnapshot = lastKnownProgress
+        val titleSnapshot = currentTitle.ifBlank { "Unknown" }
+        mainHandler.post {
+            val target = overlay
+            if (target != null) {
+                target.show(
+                    title = titleSnapshot,
+                    year = currentYear,
+                    season = if (currentMediaType == TraktMediaType.EPISODE) currentSeason else null,
+                    episode = if (currentMediaType == TraktMediaType.EPISODE) currentEpisode else null,
+                    progress = progressSnapshot,
+                    status = status,
+                    posterUrl = currentPosterUrl
+                )
+            } else if (showToasts) {
+                Toast.makeText(context, "✓ $status", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun getStatusLabel(action: String?, progress: Float): String {
+        return when (action) {
+            "scrobble" -> if (progress >= 80f) "Watched on Trakt" else "Submitted to Trakt"
+            "pause" -> "Paused on Trakt"
+            "start" -> "Now tracking"
+            null -> "Submitted to Trakt"
+            else -> "Submitted to Trakt"
+        }
+    }
+
+    private fun startProgressTimer() {
         stopProgressTimer()
-        
+
         progressRunnable = object : Runnable {
             override fun run() {
                 // This will be called to trigger progress updates
@@ -351,13 +412,6 @@ class TraktScrobbleManager(
         }
         DebugLogger.log(TAG, "  YES: Ready to scrobble")
         return true
-    }
-
-    private fun showToast(message: String) {
-        if (!showToasts) return  // Check if toasts are enabled
-        mainHandler.post {
-            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-        }
     }
 
     /**

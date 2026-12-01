@@ -127,6 +127,7 @@ import com.brouken.player.utils.DebugLogger;
 import com.brouken.player.utils.ChapterScanner;
 import com.brouken.player.utils.NameFixer;
 import com.brouken.player.trakt.TraktScrobbleManager;
+import com.brouken.player.trakt.TraktSubmissionOverlay;
 import com.brouken.player.ui.subtitle.SubtitleHub;
 import com.brouken.player.stremio.SubtitleTrack;
 import com.brouken.player.stremio.SubtitleSource;
@@ -266,6 +267,7 @@ public class PlayerActivity extends Activity {
     
     // Trakt Scrobbling
     private TraktScrobbleManager traktScrobbler;
+    private TraktSubmissionOverlay traktOverlay;
     
     // Ultimate Subtitle Hub
     private SubtitleHub subtitleHub;
@@ -3551,7 +3553,8 @@ public class PlayerActivity extends Activity {
                             parsed.getTitle(),
                             resolvedType == com.brouken.player.tmdb.CinemetaClient.MediaType.SERIES ? parsed.getSeason() : null,
                             resolvedType == com.brouken.player.tmdb.CinemetaClient.MediaType.SERIES ? parsed.getEpisode() : null,
-                            explicit
+                            explicit,
+                            parsed.getYear()
                     );
                 } else if (player != null && player.isPlaying()) {
                     initTraktScrobbler();
@@ -4038,12 +4041,17 @@ public class PlayerActivity extends Activity {
             return;
         }
 
-        // Create scrobbler
+        // Create scrobbler and its non-focusable in-player status overlay.
+        if (traktOverlay == null) {
+            traktOverlay = new TraktSubmissionOverlay(this);
+        }
         traktScrobbler = new TraktScrobbleManager(
             this,
             mPrefs.traktAccessToken,
             mPrefs.traktClientId,
-            mPrefs.traktToastsEnabled  // Pass toast preference
+            traktOverlay,
+            mPrefs.cinemataUrl,
+            mPrefs.traktToastsEnabled
         );
         
         // Set media info with CLEAN title
@@ -4053,11 +4061,11 @@ public class PlayerActivity extends Activity {
             title,  // Use cleaned title, not raw filename
             identifiedEpisode ? season : null,
             identifiedEpisode ? episode : null,
-            currentImdbIdExplicit
+            currentImdbIdExplicit,
+            cleanResult.getYear()
         );
         
         DebugLogger.INSTANCE.log("Trakt", "Scrobbler initialized for: " + title + " S" + (season != null ? season : "?") + "E" + (episode != null ? episode : "?"));
-        Toast.makeText(this, "Trakt: " + title, Toast.LENGTH_SHORT).show();
         
         // Identification is intentionally resolved before Trakt is initialized.
     }
@@ -4173,6 +4181,10 @@ public class PlayerActivity extends Activity {
         if (traktScrobbler != null) {
             traktScrobbler.release();
             traktScrobbler = null;
+        }
+        if (traktOverlay != null) {
+            traktOverlay.release();
+            traktOverlay = null;
         }
     }
 

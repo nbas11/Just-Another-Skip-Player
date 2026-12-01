@@ -36,6 +36,13 @@ class CinemetaClient {
     enum class MediaType { MOVIE, SERIES }
 
     data class Identification(val imdbId: String, val mediaType: MediaType)
+
+    data class DisplayMetadata(
+        val title: String?,
+        val year: Int?,
+        val posterUrl: String?
+    )
+
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
@@ -159,6 +166,20 @@ class CinemetaClient {
             e.printStackTrace()
             null
         }
+    }
+
+    /** Fetch the fields needed by the in-player status overlay. */
+    fun getDisplayMetadata(baseUrl: String, type: String, imdbId: String): DisplayMetadata? {
+        val meta = getMeta(baseUrl, type, imdbId) ?: return null
+        val title = meta["name"]?.jsonPrimitive?.contentOrNull
+            ?: meta["title"]?.jsonPrimitive?.contentOrNull
+        val year = meta["year"]?.jsonPrimitive?.contentOrNull?.take(4)?.toIntOrNull()
+            ?: meta["releaseInfo"]?.jsonPrimitive?.contentOrNull?.take(4)?.toIntOrNull()
+            ?: meta["released"]?.jsonPrimitive?.contentOrNull?.take(4)?.toIntOrNull()
+        val posterUrl = meta["poster"]?.jsonPrimitive?.contentOrNull
+            ?: meta["posterUrl"]?.jsonPrimitive?.contentOrNull
+
+        return DisplayMetadata(title, year, posterUrl)
     }
 
     /**
