@@ -13,6 +13,7 @@ import android.widget.ImageView
 import android.widget.TextView
 import coil.load
 import com.brouken.player.R
+import com.brouken.player.PlayerActivity
 
 /** Non-focusable, in-player Trakt status notification suitable for Android TV. */
 class TraktSubmissionOverlay(private val activity: Activity) {
@@ -35,6 +36,11 @@ class TraktSubmissionOverlay(private val activity: Activity) {
         posterUrl: String?,
         paused: Boolean = false
     ) {
+        // Only show overlay when controller is fully visible.
+        if (!PlayerActivity.controllerVisibleFully) {
+            return
+        }
+
         if (activity.isFinishing || activity.isDestroyed) return
 
         dismiss()

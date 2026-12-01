@@ -1102,6 +1102,11 @@ public class PlayerActivity extends Activity {
                     }
                 }
 
+                // Dismiss Trakt overlay when controller is not fully visible.
+                if (!controllerVisibleFully && traktScrobbler != null) {
+                    traktScrobbler.releaseOverlay();
+                }
+
                 // https://developer.android.com/training/system-ui/immersive
                 Utils.toggleSystemUi(PlayerActivity.this, playerView, visibility == View.VISIBLE);
                 if (visibility == View.VISIBLE) {

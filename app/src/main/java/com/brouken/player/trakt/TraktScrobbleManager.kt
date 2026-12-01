@@ -440,4 +440,13 @@ class TraktScrobbleManager(
         scope.cancel()
         isTracking = false
     }
+
+    /**
+     * Dismiss the overlay (e.g., when player controls are no longer visible).
+     */
+    fun releaseOverlay() {
+        overlay?.dismiss()
+        lastOverlayKey = null
+        lastOverlayTimeMs = 0L
+    }
 }
