@@ -55,6 +55,8 @@ class TraktScrobbleManager(
     private var lastOverlayKey: String? = null
     private var lastOverlayTimeMs = 0L
     private var lastKnownProgress: Float = 0.1f
+    /** True once the first-play overlay has been shown for the current session. */
+    private var hasShownPlayStartOverlay = false
 
     // Progress timer
     private var progressRunnable: Runnable? = null
@@ -89,6 +91,7 @@ class TraktScrobbleManager(
             TraktMediaType.MOVIE
         }
         lastOverlayKey = null
+        hasShownPlayStartOverlay = false
         DebugLogger.log(TAG, "Media set: $title (IMDB: $imdbId, TMDB: $tmdbId, S${season ?: "?"}E${episode ?: "?"}, explicit=$explicitImdbId)")
         fetchDisplayMetadata(imdbId)
     }
@@ -180,8 +183,13 @@ class TraktScrobbleManager(
             if (response != null) {
                 lastAction = response.action
                 DebugLogger.log(TAG, "Scrobble start response: ${response.action}")
-                // Initial "Now tracking" overlay should show at play start regardless of controller state.
-                postOverlay(getStatusLabel(response.action, progress), progress)
+                // Show overlay on first play, then only on pauses afterward
+                if (!hasShownPlayStartOverlay) {
+                    postOverlay(getStatusLabel(response.action, progress), progress)
+                    hasShownPlayStartOverlay = true
+                } else {
+                    // After first play, only show on pause (handled in onPlaybackPaused)
+                }
             } else {
                 DebugLogger.log(TAG, "Scrobble start failed - null response")
             }
