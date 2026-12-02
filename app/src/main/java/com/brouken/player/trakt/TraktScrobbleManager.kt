@@ -180,6 +180,7 @@ class TraktScrobbleManager(
             if (response != null) {
                 lastAction = response.action
                 DebugLogger.log(TAG, "Scrobble start response: ${response.action}")
+                // Initial "Now tracking" overlay should show at play start regardless of controller state.
                 postOverlay(getStatusLabel(response.action, progress), progress)
             } else {
                 DebugLogger.log(TAG, "Scrobble start failed - null response")
