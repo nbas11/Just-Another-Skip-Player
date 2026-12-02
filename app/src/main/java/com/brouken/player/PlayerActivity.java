@@ -4113,6 +4113,8 @@ public class PlayerActivity extends Activity {
         
         float progress = calculateTraktProgress();
         DebugLogger.INSTANCE.log("Trakt", "  Progress: " + progress + "%");
+        // Ensure controller is visible so the Trakt overlay can appear.
+        playerView.showController();
         DebugLogger.INSTANCE.log("Trakt", "  Calling traktScrobbler.onPlaybackStarted()...");
         traktScrobbler.onPlaybackStarted(progress);
     }
