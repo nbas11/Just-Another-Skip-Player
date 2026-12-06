@@ -137,9 +137,9 @@ class IntroDBClient {
                 }
             }
         } catch (e: Exception) {
-            DebugLogger.log("IntroDB", " Error: ${e.javaClass.simpleName} - ${e.message}")
+            DebugLogger.log("IntroDB", " Error: ${e.javaClass.simpleName}")
             e.printStackTrace()
-            SubmissionResult(false, "Network error: ${e.message}")
+            SubmissionResult(false, "Network error")
         }
     }
     

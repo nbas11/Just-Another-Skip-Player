@@ -83,33 +83,53 @@ object NameCleaner {
         // 1. Try S/E Patterns first (Strongest signal for TV)
         var matcher = PATTERN_S_E.matcher(name)
         if (matcher.find()) {
-            name = matcher.group(1).trim()
-            season = matcher.group(2).toInt()
-            episode = matcher.group(3).toInt()
-            DebugLogger.log("NameCleaner", " Matched S/E pattern: '$name' S$season E$episode")
+            val seasonStr = matcher.group(2)
+            val episodeStr = matcher.group(3)
+            val seasonInt = seasonStr.toIntOrNull()
+            val episodeInt = episodeStr.toIntOrNull()
+            if (seasonInt != null && episodeInt != null) {
+                name = matcher.group(1).trim()
+                season = seasonInt
+                episode = episodeInt
+                DebugLogger.log("NameCleaner", " Matched S/E pattern: '$name' S$season E$episode")
+            }
         } else {
             matcher = PATTERN_X.matcher(name)
             if (matcher.find()) {
-                name = matcher.group(1).trim()
-                season = matcher.group(2).toInt()
-                episode = matcher.group(3).toInt()
-                DebugLogger.log("NameCleaner", " Matched X pattern: '$name' S$season E$episode")
+                val seasonStr = matcher.group(2)
+                val episodeStr = matcher.group(3)
+                val seasonInt = seasonStr.toIntOrNull()
+                val episodeInt = episodeStr.toIntOrNull()
+                if (seasonInt != null && episodeInt != null) {
+                    name = matcher.group(1).trim()
+                    season = seasonInt
+                    episode = episodeInt
+                    DebugLogger.log("NameCleaner", " Matched X pattern: '$name' S$season E$episode")
+                }
             } else {
                 // Try Anime format (Show - 01)
                 matcher = PATTERN_ANIME_ABS.matcher(name)
                 if (matcher.find()) {
-                    name = matcher.group(1).trim()
-                    episode = matcher.group(2).toInt()
-                    season = 1 // Anime typically uses absolute episode numbers
-                    isAnime = true
-                    DebugLogger.log("NameCleaner", " Matched Anime pattern: '$name' E$episode")
+                    val episodeStr = matcher.group(2)
+                    val episodeInt = episodeStr.toIntOrNull()
+                    if (episodeInt != null) {
+                        name = matcher.group(1).trim()
+                        episode = episodeInt
+                        season = 1 // Anime typically uses absolute episode numbers
+                        isAnime = true
+                        DebugLogger.log("NameCleaner", " Matched Anime pattern: '$name' E$episode")
+                    }
                 } else {
                     // Try simple Episode pattern
                     matcher = PATTERN_EP.matcher(name)
                     if (matcher.find()) {
-                        name = matcher.group(1).trim()
-                        episode = matcher.group(2).toInt()
-                        DebugLogger.log("NameCleaner", " Matched Ep pattern: '$name' E$episode")
+                        val episodeStr = matcher.group(2)
+                        val episodeInt = episodeStr.toIntOrNull()
+                        if (episodeInt != null) {
+                            name = matcher.group(1).trim()
+                            episode = episodeInt
+                            DebugLogger.log("NameCleaner", " Matched Ep pattern: '$name' E$episode")
+                        }
                     } else {
                         // Fallback: Loose Absolute Number (Show 1080)
                         // Useful for "One.Piece.1080.WEBRip"
@@ -117,19 +137,20 @@ object NameCleaner {
                         if (matcher.find()) {
                             // Only accept if it looks safe
                             val potentialName = matcher.group(1).trim()
-                            val potentialEp = matcher.group(2).toInt()
+                            val potentialEpStr = matcher.group(2)
+                            val potentialEp = potentialEpStr.toIntOrNull()
                             
                             // Safety Check: Don't treat "Movie 2024" as Ep 2024 if it looks like a Year
                             // Heuristic: If we find a Year elsewhere, OR if number is NOT 19xx/20xx, accept it.
                             val yearMatcher = PATTERN_YEAR.matcher(filename)
                             val hasYear = yearMatcher.find()
-                            val isLikelyYear = (potentialEp in 1900..2100)
+                            val isLikelyYear = potentialEp != null && potentialEp in 1900..2100
                             
                             if (hasYear && yearMatcher.group(2).toInt() == potentialEp) {
                                 // The number matched is actually the year (duplicated or primary)
                                 // e.g. "Movie.2000.mkv" -> 2000 is the year, not Ep.
                                 DebugLogger.log("NameCleaner", " Loose match $potentialEp skipped (appears to be Year)")
-                            } else if (!isLikelyYear || hasYear) {
+                            } else if (potentialEp == null || !isLikelyYear || hasYear) {
                                 // Accept as Episode if it's NOT a year-like number, OR if valid year covers it
                                 // "One.Piece.1080" (1080 is fine as Ep if 1999 is Year)
                                 
@@ -153,7 +174,7 @@ object NameCleaner {
             // Only accept if title isn't empty (e.g. "2024.mkv" -> empty)
             if (potentialTitle.length > 1) {
                 name = potentialTitle
-                year = matcher.group(2).toInt()
+                year = matcher.group(2).toIntOrNull()
                 DebugLogger.log("NameCleaner", " Extracted Year: '$name' ($year)")
             }
         }

@@ -1273,6 +1273,13 @@ public class PlayerActivity extends Activity {
                         currentImdbId = com.brouken.player.utils.MediaIdentification.INSTANCE.explicitImdbId(suppliedId);
                         currentImdbIdExplicit = currentImdbId != null;
                     }
+                    // Read IMDb ID from URI query parameters if not supplied via extras.
+                    if (currentImdbId == null && uri != null && uri.isHierarchical()) {
+                        String queryId = uri.getQueryParameter("imdbId");
+                        if (queryId == null) queryId = uri.getQueryParameter("imdb_id");
+                        currentImdbId = com.brouken.player.utils.MediaIdentification.INSTANCE.explicitImdbId(queryId);
+                    }
+                    currentImdbIdExplicit = currentImdbId != null;
                     mPrefs.updateMedia(this, uri, type);
                     searchSubtitles();
                 }
@@ -1552,7 +1559,7 @@ public class PlayerActivity extends Activity {
         mPrefs.setPersistent(true);
     }
 
-    /** Reset identity before another video so stale IDs cannot be scrobbled. */
+    /** Reset identity and per-video skip state before another video. */
     void resetMediaIdentification() {
         currentImdbId = null;
         currentImdbIdExplicit = false;
@@ -1563,6 +1570,15 @@ public class PlayerActivity extends Activity {
         mediaIdentificationGeneration++;
         mediaIdentificationPending = false;
         releaseTraktScrobbler();
+        resetSkipState();
+    }
+
+    private void resetSkipState() {
+        hasSkippedIntro = false;
+        currentSkipSegments = null;
+        if (buttonSkipIntro != null) {
+            buttonSkipIntro.setVisibility(View.GONE);
+        }
     }
 
     @Override
@@ -2879,6 +2895,7 @@ public class PlayerActivity extends Activity {
 
     public void skipToNext() {
         if (nextUri != null) {
+            resetMediaIdentification();
             releasePlayer();
             mPrefs.updateMedia(this, nextUri, null);
             searchSubtitles();
@@ -3544,6 +3561,14 @@ public class PlayerActivity extends Activity {
                 DebugLogger.INSTANCE.log("MediaId", "Resolved: IMDB=" + resolvedImdbId
                         + ", type=" + resolvedType + ", title='" + parsed.getTitle() + "'");
 
+                // Reject series without S/E markers from being scrobbled as movies
+                if (currentMediaType == com.brouken.player.tmdb.CinemetaClient.MediaType.SERIES
+                        && (currentSeason == null || currentEpisode == null)) {
+                    DebugLogger.INSTANCE.log("MediaId", "Series without S/E markers – skipping Trakt scrobble");
+                    // Do not set media; keep identification pending for next video
+                    return;
+                }
+
                 if (traktScrobbler != null) {
                     traktScrobbler.setMedia(
                             resolvedImdbId,
@@ -3555,6 +3580,10 @@ public class PlayerActivity extends Activity {
                     );
                 } else if (player != null && player.isPlaying()) {
                     initTraktScrobbler();
+                }
+
+                if (player != null && player.isPlaying()) {
+                    traktScrobbleStart();
                 }
 
                 if (fetchSkipDataAfter) fetchSkipData();

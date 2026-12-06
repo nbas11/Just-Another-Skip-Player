@@ -117,7 +117,8 @@ class IntroHaterClient(private val apiKey: String) {
                 }
             }
         } catch (e: Exception) {
-            DebugLogger.log(TAG, "  ✗ Exception: ${e.message}")
+            // Do not log the header-validation exception message
+            DebugLogger.log(TAG, "  ✗ Header validation failed")
             null
         }
     }

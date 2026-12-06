@@ -18,8 +18,7 @@ import java.util.concurrent.TimeUnit
  */
 private fun normalizeTitle(title: String): String {
     return title.lowercase()
-        .replace(Regex("""[^a-z0-9]"""), " ")
-        .replace(Regex("""\s+"""), " ")
+        .replace(Regex("[\\p{P}\\s]+"), " ")
         .trim()
 }
 
@@ -96,6 +95,9 @@ class CinemetaClient {
                                 
                                 val normTitle = normalizeTitle(title)
                                 val normQuery = normalizeTitle(query)
+
+                                // Reject empty normalized titles before comparing
+                                if (normTitle.isBlank() || normQuery.isBlank()) continue
 
                                 // Identification fallback must match the complete title. A year
                                 // alone is insufficient (for example, many unrelated 2026 titles).
@@ -196,11 +198,16 @@ class CinemetaClient {
         expectedYear: Int?
     ): Boolean {
         if (meta == null) return false
-        if (expectedTitle == null && expectedYear == null) return true
 
         val metaTitle = meta["name"]?.jsonPrimitive?.contentOrNull
             ?: meta["title"]?.jsonPrimitive?.contentOrNull
             ?: return false
+
+        // Reject empty placeholder records when both expectations are null
+        if (expectedTitle == null && expectedYear == null) {
+            return metaTitle.isNotBlank()
+        }
+
         if (expectedTitle != null && normalizeTitle(metaTitle) != normalizeTitle(expectedTitle)) {
             return false
         }
